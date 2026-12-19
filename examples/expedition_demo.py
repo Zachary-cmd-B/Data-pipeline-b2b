@@ -1,5 +1,6 @@
 from pydantic import BaseModel, Field, ValidationError
 
+
 # 1. On définit le moule strict pour un colis / chargement de fret
 class Expedition(BaseModel):
     id_expedition: str
@@ -8,13 +9,14 @@ class Expedition(BaseModel):
     prix_ht: float = Field(ge=0, description="Le prix ne peut pas être négatif")
     est_livre: bool = False
 
+
 # 2. Cas réel : une donnée "sale" reçue depuis un fichier ou une API externe
 donnee_recue = {
     "id_expedition": "FR-PAR-9821",
     "agence_depart": "Agence Nord",
-    "poids_kg": "45.5",   # Arrive en texte, Pydantic va le convertir en float automatiquement
+    "poids_kg": "45.5",  # Arrive en texte, Pydantic va le convertir en float automatiquement
     "prix_ht": 120.0,
-    "est_livre": "false"  # Texte converti en booléen Python False
+    "est_livre": "false",  # Texte converti en booléen Python False
 }
 
 try:
