@@ -159,10 +159,30 @@ docker compose run --rm etl --departement 69 --section F   # Lancer un import
 docker compose logs -f api         # Suivre les logs
 ```
 
+## Mise en ligne (Render)
+
+Le fichier `render.yaml` décrit l'infrastructure : une base PostgreSQL et l'API (image Docker), à Francfort.
+
+1. Sur https://render.com, se connecter avec GitHub, puis **New > Blueprint** et choisir ce dépôt.
+2. Render demande la valeur de `API_KEYS` : y coller une ou plusieurs clés générées
+   (`python -c "import secrets; print(secrets.token_urlsafe(32))"`).
+3. Render crée la base, construit l'image, applique les migrations au démarrage et publie l'API en HTTPS
+   (`https://data-pipeline-api.onrender.com/docs`). Chaque merge sur `main` avec une CI verte redéploie.
+4. Premier import : copier l'**External Database URL** de la base (Dashboard > data-pipeline-db > Connect),
+   puis en local :
+
+```powershell
+$env:DATABASE_URL = "<External Database URL>"
+python -m data_pipeline.etl --departement 69 --section F --effectif-min 10
+```
+
+Plans gratuits pour démarrer (l'API se met en veille après 15 min sans trafic, la base gratuite est temporaire).
+Pour un client payant : `0.5c-512mb` pour l'API et `0.1c-256mb` pour la base, à changer dans `render.yaml`.
+
 ## Feuille de route
 
 - Clés API stockées hachées en base, avec quotas et facturation par client
 - Enrichissement : établissements secondaires, conventions collectives, labels (RGE, Qualiopi)
 - Logs structurés JSON et métriques
 - Planification de l'ETL (cron / GitHub Actions / Airflow)
-- Déploiement (Render, Fly.io ou Scaleway) avec HTTPS
+- Import planifié (cron Render) pour garder les données à jour
