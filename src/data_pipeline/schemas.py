@@ -1,41 +1,116 @@
-"""Schémas Pydantic : validation des données entrantes et contrat de sortie de l'API."""
+"""Schémas Pydantic : validation des données Sirene et contrat de sortie de l'API."""
 
+from datetime import date
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, EmailStr
+from pydantic import BaseModel, ConfigDict, Field, computed_field
+
+from data_pipeline.referentiels import effectif_min, libelle_tranche
 
 
-class ClientIn(BaseModel):
-    """Client validé à partir de la source externe."""
+def _float(value: Any) -> float | None:
+    try:
+        return float(value) if value not in (None, "") else None
+    except (TypeError, ValueError):
+        return None
 
-    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
-    id: int
-    nom: str
-    email: EmailStr
-    ville: str
-    entreprise: str
+class EntrepriseIn(BaseModel):
+    """Entreprise validée et aplatie à partir d'un résultat de l'API Recherche d'entreprises."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    siren: str = Field(pattern=r"^\d{9}$")
+    nom: str = Field(min_length=1, max_length=255)
+    sigle: str | None = None
+    siret_siege: str | None = Field(default=None, pattern=r"^\d{14}$")
+    adresse: str | None = None
+    code_postal: str | None = None
+    commune: str | None = None
+    departement: str | None = None
+    region: str | None = None
+    latitude: float | None = Field(default=None, ge=-90, le=90)
+    longitude: float | None = Field(default=None, ge=-180, le=180)
+    code_naf: str | None = None
+    section_naf: str | None = Field(default=None, pattern=r"^[A-U]$")
+    tranche_effectif: str | None = None
+    effectif_min: int | None = None
+    categorie: str | None = None
+    nature_juridique: str | None = None
+    date_creation: date | None = None
+    nombre_etablissements_ouverts: int | None = Field(default=None, ge=0)
+    chiffre_affaires: int | None = None
+    resultat_net: int | None = None
+    annee_finances: int | None = None
 
     @classmethod
-    def from_source(cls, item: dict[str, Any]) -> "ClientIn":
-        """Aplatit un enregistrement brut de l'API source vers le format cible."""
+    def from_source(cls, item: dict[str, Any]) -> "EntrepriseIn":
+        siege = item.get("siege") or {}
+        tranche = item.get("tranche_effectif_salarie")
+        if tranche == "NN":
+            tranche = None
+
+        # Dernière année de finances publiée, si disponible.
+        finances = {a: v for a, v in (item.get("finances") or {}).items() if a.isdigit() and v}
+        annee = max(finances, key=int) if finances else None
+        derniere = finances[annee] if annee else {}
+
         return cls(
-            id=item["id"],
-            nom=item["name"],
-            email=item["email"],
-            ville=item["address"]["city"],
-            entreprise=item["company"]["name"],
+            siren=item["siren"],
+            nom=item.get("nom_complet") or item.get("nom_raison_sociale") or "",
+            sigle=item.get("sigle"),
+            siret_siege=siege.get("siret"),
+            adresse=siege.get("adresse"),
+            code_postal=siege.get("code_postal"),
+            commune=siege.get("libelle_commune"),
+            departement=siege.get("departement"),
+            region=siege.get("region"),
+            latitude=_float(siege.get("latitude")),
+            longitude=_float(siege.get("longitude")),
+            code_naf=item.get("activite_principale"),
+            section_naf=item.get("section_activite_principale"),
+            tranche_effectif=tranche,
+            effectif_min=effectif_min(tranche),
+            categorie=item.get("categorie_entreprise"),
+            nature_juridique=item.get("nature_juridique"),
+            date_creation=item.get("date_creation"),
+            nombre_etablissements_ouverts=item.get("nombre_etablissements_ouverts"),
+            chiffre_affaires=derniere.get("ca"),
+            resultat_net=derniere.get("resultat_net"),
+            annee_finances=int(annee) if annee else None,
         )
 
 
-class ClientOut(BaseModel):
+class EntrepriseOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
-    id: int
+    siren: str
     nom: str
-    email: str
-    ville: str
-    entreprise: str
+    sigle: str | None
+    siret_siege: str | None
+    adresse: str | None
+    code_postal: str | None
+    commune: str | None
+    departement: str | None
+    region: str | None
+    latitude: float | None
+    longitude: float | None
+    code_naf: str | None
+    section_naf: str | None
+    tranche_effectif: str | None
+    effectif_min: int | None
+    categorie: str | None
+    nature_juridique: str | None
+    date_creation: date | None
+    nombre_etablissements_ouverts: int | None
+    chiffre_affaires: int | None
+    resultat_net: int | None
+    annee_finances: int | None
+
+    @computed_field
+    @property
+    def effectif(self) -> str | None:
+        return libelle_tranche(self.tranche_effectif)
 
 
 class Status(BaseModel):

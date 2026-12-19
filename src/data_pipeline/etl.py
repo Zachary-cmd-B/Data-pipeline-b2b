@@ -1,119 +1,225 @@
-"""Pipeline ETL : Extract (httpx) -> Transform (Pydantic) -> Load (SQLAlchemy).
+"""Pipeline ETL : API Recherche d'entreprises -> validation Pydantic -> base SQL.
 
-Lancement : `python -m data_pipeline.etl`
+Exemples :
+    python -m data_pipeline.etl --departement 69 --section F --effectif-min 10
+    python -m data_pipeline.etl --naf 49.41A --departement 13 --max-pages 40
 """
 
+import argparse
 import logging
 import sys
-from dataclasses import dataclass
+import time
+from collections.abc import Iterator, Sequence
+from dataclasses import dataclass, field
 from typing import Any
 
 import httpx
 from pydantic import ValidationError
-from sqlalchemy import Engine
+from sqlalchemy import Engine, func
 from sqlalchemy.dialects import postgresql, sqlite
 
 from data_pipeline.config import Settings, get_settings
 from data_pipeline.database import get_engine, get_session_factory
-from data_pipeline.models import Client
-from data_pipeline.schemas import ClientIn
+from data_pipeline.models import Entreprise
+from data_pipeline.referentiels import tranches_au_moins
+from data_pipeline.schemas import EntrepriseIn
 
 logger = logging.getLogger(__name__)
 
+PER_PAGE = 25  # maximum autorisé par l'API
+MAX_RESULTS_SOURCE = 10_000  # l'API ne pagine pas au-delà
+RETRY_STATUSES = {429, 500, 502, 503, 504}
+
 
 @dataclass(frozen=True)
+class SearchQuery:
+    """Critères de recherche transmis à l'API source."""
+
+    departement: str | None = None
+    section: str | None = None
+    code_naf: str | None = None
+    effectif_min: int | None = None
+    q: str | None = None
+    max_pages: int = 20
+
+    def to_params(self) -> dict[str, str]:
+        params: dict[str, str] = {"etat_administratif": "A", "per_page": str(PER_PAGE)}
+        if self.departement:
+            params["departement"] = self.departement
+        if self.section:
+            params["section_activite_principale"] = self.section.upper()
+        if self.code_naf:
+            params["activite_principale"] = self.code_naf.upper()
+        if self.effectif_min is not None:
+            params["tranche_effectif_salarie"] = ",".join(tranches_au_moins(self.effectif_min))
+        if self.q:
+            params["q"] = self.q
+        if len(params) == 2:
+            raise ValueError("Indiquer au moins un critère (département, secteur, NAF, effectif ou texte).")
+        return params
+
+
+@dataclass
 class PipelineReport:
-    extraits: int
-    valides: int
-    rejetes: int
-    charges: int
+    extraits: int = 0
+    valides: int = 0
+    rejetes: int = 0
+    exclus: dict[str, int] = field(default_factory=dict)
+    charges: int = 0
 
 
-def extract(client: httpx.Client, url: str) -> list[dict[str, Any]]:
-    """Récupère les données brutes. Lève une erreur si la source répond mal."""
-    response = client.get(url)
+def _get(client: httpx.Client, url: str, params: dict[str, str], retries: int) -> dict[str, Any]:
+    """GET avec nouvelles tentatives (backoff exponentiel) sur 429 et erreurs 5xx."""
+    for attempt in range(retries + 1):
+        response = client.get(url, params=params)
+        if response.status_code not in RETRY_STATUSES or attempt == retries:
+            break
+        wait = float(response.headers.get("Retry-After", 2**attempt))
+        logger.warning("Source indisponible (%s), nouvel essai dans %.0fs", response.status_code, wait)
+        time.sleep(wait)
     response.raise_for_status()
     data = response.json()
-    if not isinstance(data, list):
-        raise ValueError(f"Réponse inattendue de la source : liste attendue, reçu {type(data).__name__}")
+    if not isinstance(data, dict) or not isinstance(data.get("results"), list):
+        raise ValueError("Réponse inattendue de la source : champ 'results' absent")
     return data
 
 
-def transform(items: list[dict[str, Any]]) -> tuple[list[ClientIn], int]:
-    """Valide chaque enregistrement. Les lignes invalides sont journalisées puis écartées."""
-    valides: list[ClientIn] = []
+def extract(client: httpx.Client, settings: Settings, query: SearchQuery) -> Iterator[list[dict[str, Any]]]:
+    """Itère sur les pages de résultats, en respectant le débit autorisé par l'API."""
+    url = f"{settings.sirene_api_url.rstrip('/')}/search"
+    params = query.to_params()
+    page = 1
+    while page <= query.max_pages:
+        data = _get(client, url, {**params, "page": str(page)}, settings.http_max_retries)
+        if page == 1:
+            total = data.get("total_results", 0)
+            logger.info("[EXTRACT] %s résultats côté source pour %s", total, params)
+            if total >= MAX_RESULTS_SOURCE:
+                logger.warning("Plus de %d résultats : affiner les critères pour tout couvrir.", total)
+        yield data["results"]
+        if page >= data.get("total_pages", page):
+            break
+        page += 1
+        time.sleep(settings.request_interval_seconds)
+
+
+def transform(
+    items: list[dict[str, Any]], query: SearchQuery
+) -> tuple[list[EntrepriseIn], int, dict[str, int]]:
+    """Valide chaque entreprise et écarte celles qu'on ne doit pas (ou ne veut pas) stocker."""
+    valides: list[EntrepriseIn] = []
     rejetes = 0
+    exclus: dict[str, int] = {}
+
+    def exclure(raison: str) -> None:
+        exclus[raison] = exclus.get(raison, 0) + 1
+
     for item in items:
+        # Conformité : opposition à la prospection et diffusion restreinte (RGPD).
+        if item.get("opposition_diffusion_commerciale"):
+            exclure("opposition_prospection")
+            continue
+        if item.get("statut_diffusion", "O") != "O":
+            exclure("diffusion_restreinte")
+            continue
         try:
-            valides.append(ClientIn.from_source(item))
+            entreprise = EntrepriseIn.from_source(item)
         except (KeyError, TypeError, ValidationError) as exc:
             rejetes += 1
-            item_id = item.get("id") if isinstance(item, dict) else None
-            logger.warning("Enregistrement rejeté (id=%s) : %s", item_id, exc)
-    return valides, rejetes
+            logger.warning("Entreprise rejetée (siren=%s) : %s", item.get("siren"), exc)
+            continue
+        # Le filtre "departement" de la source porte sur les établissements :
+        # on ne garde que les entreprises dont le siège est dans la zone demandée.
+        if query.departement and entreprise.departement != query.departement:
+            exclure("siege_hors_departement")
+            continue
+        valides.append(entreprise)
+    return valides, rejetes, exclus
 
 
-def load(clients: list[ClientIn], engine: Engine) -> int:
-    """Upsert idempotent en une requête (INSERT ... ON CONFLICT DO UPDATE).
-
-    Relancer le pipeline met à jour les lignes existantes sans dupliquer ni tout effacer.
-    """
-    if not clients:
+def load(entreprises: list[EntrepriseIn], engine: Engine) -> int:
+    """Upsert idempotent par SIREN, en une requête (INSERT ... ON CONFLICT DO UPDATE)."""
+    rows = list({e.siren: e.model_dump() for e in entreprises}.values())  # dédoublonnage
+    if not rows:
         return 0
-    rows = [c.model_dump() for c in clients]
     dialect = engine.dialect.name
     with get_session_factory(engine)() as session, session.begin():
         if dialect in ("postgresql", "sqlite"):
             insert = postgresql.insert if dialect == "postgresql" else sqlite.insert
-            stmt = insert(Client).values(rows)
-            update_cols = {col: stmt.excluded[col] for col in rows[0] if col != "id"}
-            session.execute(stmt.on_conflict_do_update(index_elements=[Client.id], set_=update_cols))
+            stmt = insert(Entreprise).values(rows)
+            update_cols: dict[str, Any] = {c: stmt.excluded[c] for c in rows[0] if c != "siren"}
+            update_cols["mis_a_jour_le"] = func.now()
+            session.execute(stmt.on_conflict_do_update(index_elements=[Entreprise.siren], set_=update_cols))
         else:  # repli générique pour d'autres moteurs
             for row in rows:
-                session.merge(Client(**row))
+                session.merge(Entreprise(**row))
     return len(rows)
 
 
 def run_pipeline(
+    query: SearchQuery,
     settings: Settings | None = None,
     http_client: httpx.Client | None = None,
     engine: Engine | None = None,
 ) -> PipelineReport:
     settings = settings or get_settings()
     engine = engine or get_engine()
+    report = PipelineReport()
 
     owns_client = http_client is None
     if http_client is None:
         http_client = httpx.Client(
             timeout=settings.http_timeout_seconds,
-            transport=httpx.HTTPTransport(retries=settings.http_max_retries),
+            headers={"User-Agent": "data-pipeline-b2b/1.3"},
+            transport=httpx.HTTPTransport(retries=2),
         )
     try:
-        logger.info("[EXTRACT] %s", settings.source_url)
-        raw = extract(http_client, settings.source_url)
+        for page in extract(http_client, settings, query):
+            valides, rejetes, exclus = transform(page, query)
+            report.extraits += len(page)
+            report.valides += len(valides)
+            report.rejetes += rejetes
+            for raison, n in exclus.items():
+                report.exclus[raison] = report.exclus.get(raison, 0) + n
+            report.charges += load(valides, engine)  # chargement page par page
     finally:
         if owns_client:
             http_client.close()
 
-    logger.info("[TRANSFORM] %d enregistrements reçus", len(raw))
-    valides, rejetes = transform(raw)
-
-    logger.info("[LOAD] %d clients valides, %d rejetés", len(valides), rejetes)
-    charges = load(valides, engine)
-
-    report = PipelineReport(extraits=len(raw), valides=len(valides), rejetes=rejetes, charges=charges)
     logger.info("Pipeline terminé : %s", report)
     return report
 
 
-def main() -> int:
+def parse_args(argv: Sequence[str] | None = None) -> SearchQuery:
+    parser = argparse.ArgumentParser(
+        description="Importe des entreprises depuis l'API Recherche d'entreprises."
+    )
+    parser.add_argument("--departement", help="Département du siège, ex. 69, 2A, 974")
+    parser.add_argument("--section", help="Section NAF (lettre A à U), ex. F = construction")
+    parser.add_argument("--naf", dest="code_naf", help="Code NAF précis, ex. 49.41A")
+    parser.add_argument("--effectif-min", type=int, help="Effectif salarié minimum, ex. 10")
+    parser.add_argument("--q", help="Recherche textuelle (nom, adresse...)")
+    parser.add_argument("--max-pages", type=int, default=20, help="Pages de 25 résultats (défaut : 20)")
+    args = parser.parse_args(argv)
+    return SearchQuery(
+        departement=args.departement,
+        section=args.section,
+        code_naf=args.code_naf,
+        effectif_min=args.effectif_min,
+        q=args.q,
+        max_pages=args.max_pages,
+    )
+
+
+def main(argv: Sequence[str] | None = None) -> int:
     settings = get_settings()
     logging.basicConfig(
         level=settings.log_level.upper(),
         format="%(asctime)s %(levelname)s %(name)s - %(message)s",
     )
     try:
-        run_pipeline(settings)
+        query = parse_args(argv)
+        run_pipeline(query, settings)
     except (httpx.HTTPError, ValueError):
         logger.exception("Échec du pipeline")
         return 1

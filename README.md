@@ -1,19 +1,25 @@
 # Data Pipeline B2B
 
-Pipeline ETL et API REST pour exposer des données d'entreprises à des clients B2B.
+API de **données d'entreprises françaises** pour la prospection B2B : on importe les entreprises
+d'une zone et d'un secteur depuis l'API publique [Recherche d'entreprises](https://recherche-entreprises.api.gouv.fr/docs/)
+(Sirene, data.gouv), on les nettoie et on les sert via une API sécurisée, avec export CSV pour Excel.
 
-- **Extract** : `httpx` (timeout, retries, contrôle du code HTTP)
-- **Transform** : `pydantic` v2 (validation stricte, emails vérifiés, lignes invalides journalisées et écartées)
-- **Load** : `SQLAlchemy` 2 + **PostgreSQL** (upsert natif `INSERT ... ON CONFLICT`, migrations **Alembic**)
-- **API** : `FastAPI` + `Uvicorn`, authentification par clé API (`X-API-KEY`), pagination bornée
-- **Qualité** : `pytest` (couverture > 85 %), `ruff`, CI GitHub Actions, image Docker non-root
+Exemple : *« toutes les entreprises du BTP de plus de 10 salariés dont le siège est dans le Rhône »*.
+
+- **Extract** : `httpx` (pagination, respect du débit de l'API, nouvelles tentatives sur 429 / 5xx)
+- **Transform** : `pydantic` v2 (SIREN/SIRET validés, effectifs et finances interprétés)
+- **Conformité** : entreprises opposées à la prospection et à diffusion restreinte exclues, aucune donnée personnelle de dirigeant stockée
+- **Load** : `SQLAlchemy` 2 + **PostgreSQL** (upsert par SIREN `INSERT ... ON CONFLICT`, migrations **Alembic**)
+- **API** : `FastAPI`, clé API (`X-API-KEY`), filtres secteur / zone / effectif, pagination, export CSV
+- **Qualité** : `pytest` (couverture > 90 %), `ruff`, CI GitHub Actions sur PostgreSQL, image Docker non-root
 
 ## Structure
 
 ```
 src/data_pipeline/
   config.py     # Paramètres lus depuis .env (pydantic-settings)
-  models.py     # Table SQL "clients" (une seule définition)
+  models.py     # Table SQL "entreprises" (une seule définition)
+  referentiels.py # Tranches d'effectif INSEE
   schemas.py    # Schémas Pydantic d'entrée / sortie
   database.py   # Moteur et sessions SQLAlchemy
   etl.py        # Pipeline Extract -> Transform -> Load
@@ -45,8 +51,8 @@ docker compose up -d db
 # 2. Créer / mettre à jour le schéma
 python -m data_pipeline.migrate
 
-# 3. Remplir la base
-python -m data_pipeline.etl
+# 3. Importer des entreprises (ici : BTP, siège dans le Rhône, 10 salariés et plus)
+python -m data_pipeline.etl --departement 69 --section F --effectif-min 10
 
 # 4. Lancer l'API
 uvicorn data_pipeline.api:app --reload
@@ -57,7 +63,9 @@ Sans Docker, on peut faire un essai rapide sur SQLite avec `DATABASE_URL=sqlite:
 Documentation interactive : http://127.0.0.1:8000/docs (bouton **Authorize** pour saisir la clé).
 
 ```powershell
-Invoke-RestMethod http://127.0.0.1:8000/clients?ville=gwen -Headers @{ "X-API-KEY" = "<ta clé>" }
+$h = @{ "X-API-KEY" = "<ta clé>" }
+Invoke-RestMethod "http://127.0.0.1:8000/entreprises?departement=69&effectif_min=20" -Headers $h
+Invoke-WebRequest "http://127.0.0.1:8000/entreprises/export.csv?section=F" -Headers $h -OutFile entreprises.csv
 ```
 
 ## Configuration (`.env`)
@@ -67,11 +75,31 @@ Invoke-RestMethod http://127.0.0.1:8000/clients?ville=gwen -Headers @{ "X-API-KE
 | `API_KEYS` | Clés acceptées, séparées par des virgules (une par client) | aucune (tout est refusé) |
 | `DATABASE_URL` | URL de la base (`postgres://` est accepté et converti pour psycopg) | `sqlite:///./entreprises.db` |
 | `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` | Identifiants du Postgres lancé par Docker Compose | `app` / à définir / `entreprises` |
-| `SOURCE_URL` | Source de l'ETL | jsonplaceholder |
-| `HTTP_TIMEOUT_SECONDS` / `HTTP_MAX_RETRIES` | Robustesse de l'extraction | `10` / `3` |
+| `SIRENE_API_URL` | Source de l'ETL | API Recherche d'entreprises |
+| `HTTP_TIMEOUT_SECONDS` / `HTTP_MAX_RETRIES` | Robustesse de l'extraction | `15` / `4` |
+| `REQUEST_INTERVAL_SECONDS` | Pause entre deux pages (limite de débit de la source) | `0.2` |
 | `LOG_LEVEL` | Niveau de logs | `INFO` |
 
 Le fichier `.env` est ignoré par Git : **aucun secret ne doit être commité**.
+
+## Import (ETL)
+
+```powershell
+python -m data_pipeline.etl --departement 69 --section F --effectif-min 10   # BTP du Rhône, 10+ salariés
+python -m data_pipeline.etl --naf 49.41A --departement 13 --max-pages 40     # transport routier de fret, 13
+python -m data_pipeline.etl --help
+```
+
+| Option | Rôle |
+|---|---|
+| `--departement` | Département du **siège** (la source filtre sur les établissements, l'ETL ne garde que les sièges de la zone) |
+| `--section` | Section NAF : `F` construction, `H` transport, `G` commerce, `J` information-communication, `M` conseil, etc. |
+| `--naf` | Code NAF précis, ex. `62.01Z` (programmation informatique) |
+| `--effectif-min` | Effectif salarié minimum (tranches INSEE) |
+| `--q` | Recherche textuelle |
+| `--max-pages` | Pages de 25 résultats (défaut 20, soit 500 entreprises). La source plafonne à 10 000 résultats par recherche |
+
+Relancer un import met à jour les entreprises existantes, sans doublon.
 
 ## API
 
@@ -80,10 +108,21 @@ Le fichier `.env` est ignoré par Git : **aucun secret ne doit être commité**.
 | GET | `/` | non | Statut et version |
 | GET | `/health` | non | Sonde de vie |
 | GET | `/ready` | non | Vérifie que la base répond (503 sinon) |
-| GET | `/clients?ville=&limit=&offset=` | oui | Liste paginée (`limit` entre 1 et 100) |
-| GET | `/clients/{id}` | oui | Un client, 404 s'il n'existe pas |
+| GET | `/entreprises` | oui | Recherche paginée (`limit` 1 à 100, `offset`), total dans l'en-tête `X-Total-Count` |
+| GET | `/entreprises/export.csv` | oui | Mêmes filtres, export CSV `;` pour Excel (10 000 lignes max) |
+| GET | `/entreprises/{siren}` | oui | Une entreprise, 404 si absente |
 
-Codes d'erreur : `401` clé absente, `403` clé invalide, `422` paramètre invalide.
+Filtres : `departement`, `code_postal`, `commune` (partiel), `section`, `code_naf` (préfixe, ex. `49.4`),
+`effectif_min`, `categorie` (`PME`, `ETI`, `GE`), `q` (nom).
+
+Codes d'erreur : `401` clé absente, `403` clé invalide, `404` introuvable, `422` paramètre invalide.
+
+## Données et conformité
+
+- Source : base Sirene de l'INSEE via l'API Recherche d'entreprises (licence ouverte Etalab, à citer).
+- Les entreprises ayant fait **opposition à la prospection commerciale** ou à **diffusion restreinte** ne sont pas importées.
+- Les **dirigeants** (personnes physiques) ne sont pas stockés. Attention : pour un entrepreneur individuel,
+  le nom de l'entreprise est le nom d'une personne, et le RGPD s'applique à son usage en prospection.
 
 ## Tests et qualité
 
@@ -112,13 +151,14 @@ Un test vérifie que les migrations produisent exactement le schéma des modèle
 
 ```powershell
 docker compose up --build -d       # PostgreSQL + API sur http://localhost:8000 (migrations appliquées au démarrage)
-docker compose run --rm etl        # Lancer l'ETL sur la même base
+docker compose run --rm etl --departement 69 --section F   # Lancer un import
 docker compose logs -f api         # Suivre les logs
 ```
 
 ## Feuille de route
 
-- Clés API stockées hachées en base, avec quotas par client
+- Clés API stockées hachées en base, avec quotas et facturation par client
+- Enrichissement : établissements secondaires, conventions collectives, labels (RGE, Qualiopi)
 - Logs structurés JSON et métriques
 - Planification de l'ETL (cron / GitHub Actions / Airflow)
 - Déploiement (Render, Fly.io ou Scaleway) avec HTTPS
