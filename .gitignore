@@ -1,3 +1,26 @@
+# Environnements et secrets
 .venv/
+venv/
+.env
+.env.*
+!.env.example
+
+# Données locales
 *.db
+*.sqlite3
+data/
+
+# Python
 __pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+
+# Outils
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.vscode/
+.idea/

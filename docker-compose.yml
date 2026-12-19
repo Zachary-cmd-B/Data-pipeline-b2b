@@ -1,0 +1,26 @@
+# Lancer l'API : docker compose up --build
+# Lancer l'ETL : docker compose run --rm etl
+services:
+  api:
+    build: .
+    env_file: .env
+    environment:
+      DATABASE_URL: sqlite:////app/data/entreprises.db
+    ports:
+      - "8000:8000"
+    volumes:
+      - data:/app/data
+    restart: unless-stopped
+
+  etl:
+    build: .
+    env_file: .env
+    environment:
+      DATABASE_URL: sqlite:////app/data/entreprises.db
+    command: ["python", "-m", "data_pipeline.etl"]
+    volumes:
+      - data:/app/data
+    profiles: ["jobs"]
+
+volumes:
+  data:
