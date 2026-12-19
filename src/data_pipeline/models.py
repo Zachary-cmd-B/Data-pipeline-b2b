@@ -2,7 +2,7 @@
 
 from datetime import date, datetime
 
-from sqlalchemy import BigInteger, Date, DateTime, Float, Integer, String, func
+from sqlalchemy import BigInteger, Boolean, Date, DateTime, Float, Integer, String, false, func
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -40,6 +40,9 @@ class Entreprise(Base):
     chiffre_affaires: Mapped[int | None] = mapped_column(BigInteger)
     resultat_net: Mapped[int | None] = mapped_column(BigInteger)
     annee_finances: Mapped[int | None] = mapped_column(Integer)
+
+    # Opposition à la prospection commerciale (RNE, art. 21.2 RGPD) : jamais dans un fichier de démarchage.
+    opposition_prospection: Mapped[bool] = mapped_column(Boolean, server_default=false(), index=True)
 
     mis_a_jour_le: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()

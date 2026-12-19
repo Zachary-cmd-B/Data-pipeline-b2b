@@ -8,7 +8,7 @@ Exemple : *« toutes les entreprises du BTP de plus de 10 salariés dont le siè
 
 - **Extract** : `httpx` (pagination, respect du débit de l'API, nouvelles tentatives sur 429 / 5xx)
 - **Transform** : `pydantic` v2 (SIREN/SIRET validés, effectifs et finances interprétés)
-- **Conformité** : entreprises opposées à la prospection et à diffusion restreinte exclues, aucune donnée personnelle de dirigeant stockée
+- **Conformité** : entreprises opposées à la prospection masquées par défaut et jamais exportées, diffusion restreinte exclue, aucun dirigeant stocké
 - **Load** : `SQLAlchemy` 2 + **PostgreSQL** (upsert par SIREN `INSERT ... ON CONFLICT`, migrations **Alembic**)
 - **API** : `FastAPI`, clé API (`X-API-KEY`), filtres secteur / zone / effectif, pagination, export CSV
 - **Qualité** : `pytest` (couverture > 90 %), `ruff`, CI GitHub Actions sur PostgreSQL, image Docker non-root
@@ -108,8 +108,8 @@ Relancer un import met à jour les entreprises existantes, sans doublon.
 | GET | `/` | non | Statut et version |
 | GET | `/health` | non | Sonde de vie |
 | GET | `/ready` | non | Vérifie que la base répond (503 sinon) |
-| GET | `/entreprises` | oui | Recherche paginée (`limit` 1 à 100, `offset`), total dans l'en-tête `X-Total-Count` |
-| GET | `/entreprises/export.csv` | oui | Mêmes filtres, export CSV `;` pour Excel (10 000 lignes max) |
+| GET | `/entreprises` | oui | Recherche paginée (`limit` 1 à 100, `offset`), total dans l'en-tête `X-Total-Count`. `inclure_opposees=true` pour l'analyse de marché |
+| GET | `/entreprises/export.csv` | oui | Fichier de prospection : mêmes filtres, CSV `;` pour Excel (10 000 lignes max), sans les entreprises opposées |
 | GET | `/entreprises/{siren}` | oui | Une entreprise, 404 si absente |
 
 Filtres : `departement`, `code_postal`, `commune` (partiel), `section`, `code_naf` (préfixe, ex. `49.4`),
@@ -120,7 +120,11 @@ Codes d'erreur : `401` clé absente, `403` clé invalide, `404` introuvable, `42
 ## Données et conformité
 
 - Source : base Sirene de l'INSEE via l'API Recherche d'entreprises (licence ouverte Etalab, à citer).
-- Les entreprises ayant fait **opposition à la prospection commerciale** ou à **diffusion restreinte** ne sont pas importées.
+- Environ 70 % des entreprises ont fait **opposition à la prospection commerciale** (RNE, art. 21.2 RGPD,
+  art. R.123-320 du Code de commerce). Elles sont importées avec l'indicateur `opposition_prospection`,
+  **masquées par défaut** et **jamais présentes dans l'export CSV**. `inclure_opposees=true` les rend visibles
+  pour l'analyse de marché ou les statistiques, usages autorisés, mais pas pour du démarchage.
+- Les entreprises à **diffusion partielle** (INSEE, `statut_diffusion = P`) ne sont pas importées.
 - Les **dirigeants** (personnes physiques) ne sont pas stockés. Attention : pour un entrepreneur individuel,
   le nom de l'entreprise est le nom d'une personne, et le RGPD s'applique à son usage en prospection.
 

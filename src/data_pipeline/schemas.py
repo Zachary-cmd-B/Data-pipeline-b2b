@@ -42,6 +42,7 @@ class EntrepriseIn(BaseModel):
     chiffre_affaires: int | None = None
     resultat_net: int | None = None
     annee_finances: int | None = None
+    opposition_prospection: bool = False
 
     @classmethod
     def from_source(cls, item: dict[str, Any]) -> "EntrepriseIn":
@@ -78,6 +79,7 @@ class EntrepriseIn(BaseModel):
             chiffre_affaires=derniere.get("ca"),
             resultat_net=derniere.get("resultat_net"),
             annee_finances=int(annee) if annee else None,
+            opposition_prospection=bool(item.get("opposition_diffusion_commerciale")),
         )
 
 
@@ -106,6 +108,7 @@ class EntrepriseOut(BaseModel):
     chiffre_affaires: int | None
     resultat_net: int | None
     annee_finances: int | None
+    opposition_prospection: bool
 
     @computed_field
     @property
