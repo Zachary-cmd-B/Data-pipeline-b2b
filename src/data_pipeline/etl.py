@@ -11,9 +11,10 @@ from typing import Any
 import httpx
 from pydantic import ValidationError
 from sqlalchemy import Engine
+from sqlalchemy.dialects import postgresql, sqlite
 
 from data_pipeline.config import Settings, get_settings
-from data_pipeline.database import get_engine, get_session_factory, init_db
+from data_pipeline.database import get_engine, get_session_factory
 from data_pipeline.models import Client
 from data_pipeline.schemas import ClientIn
 
@@ -53,11 +54,24 @@ def transform(items: list[dict[str, Any]]) -> tuple[list[ClientIn], int]:
 
 
 def load(clients: list[ClientIn], engine: Engine) -> int:
-    """Upsert idempotent : relancer le pipeline met à jour sans dupliquer ni tout effacer."""
+    """Upsert idempotent en une requête (INSERT ... ON CONFLICT DO UPDATE).
+
+    Relancer le pipeline met à jour les lignes existantes sans dupliquer ni tout effacer.
+    """
+    if not clients:
+        return 0
+    rows = [c.model_dump() for c in clients]
+    dialect = engine.dialect.name
     with get_session_factory(engine)() as session, session.begin():
-        for c in clients:
-            session.merge(Client(**c.model_dump()))
-    return len(clients)
+        if dialect in ("postgresql", "sqlite"):
+            insert = postgresql.insert if dialect == "postgresql" else sqlite.insert
+            stmt = insert(Client).values(rows)
+            update_cols = {col: stmt.excluded[col] for col in rows[0] if col != "id"}
+            session.execute(stmt.on_conflict_do_update(index_elements=[Client.id], set_=update_cols))
+        else:  # repli générique pour d'autres moteurs
+            for row in rows:
+                session.merge(Client(**row))
+    return len(rows)
 
 
 def run_pipeline(
@@ -67,7 +81,6 @@ def run_pipeline(
 ) -> PipelineReport:
     settings = settings or get_settings()
     engine = engine or get_engine()
-    init_db(engine)
 
     owns_client = http_client is None
     if http_client is None:

@@ -3,8 +3,6 @@
 Lancement : `uvicorn data_pipeline.api:app --reload`
 """
 
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException, Query, status
@@ -12,23 +10,15 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from data_pipeline import __version__
-from data_pipeline.database import get_db, init_db
+from data_pipeline.database import get_db
 from data_pipeline.models import Client
 from data_pipeline.schemas import ClientOut, Status
 from data_pipeline.security import verify_api_key
-
-
-@asynccontextmanager
-async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-    init_db()
-    yield
-
 
 app = FastAPI(
     title="Plateforme Data Entreprises",
     description="API B2B protégée par clé API (en-tête `X-API-KEY`).",
     version=__version__,
-    lifespan=lifespan,
 )
 
 DbSession = Annotated[Session, Depends(get_db)]

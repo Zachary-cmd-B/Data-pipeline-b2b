@@ -1,26 +1,47 @@
-# Lancer l'API : docker compose up --build
-# Lancer l'ETL : docker compose run --rm etl
+# Lancer la stack (Postgres + API) : docker compose up --build -d
+# Lancer l'ETL                    : docker compose run --rm etl
+# Les identifiants viennent du fichier .env (POSTGRES_PASSWORD, API_KEYS).
+x-app-env: &app-env
+  DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-app}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD manquant dans .env}@db:5432/${POSTGRES_DB:-entreprises}
+
 services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-app}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD manquant dans .env}
+      POSTGRES_DB: ${POSTGRES_DB:-entreprises}
+    ports:
+      - "127.0.0.1:5432:5432" # accessible uniquement depuis ta machine
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
   api:
     build: .
     env_file: .env
-    environment:
-      DATABASE_URL: sqlite:////app/data/entreprises.db
+    environment: *app-env
     ports:
       - "8000:8000"
-    volumes:
-      - data:/app/data
+    depends_on:
+      db:
+        condition: service_healthy
     restart: unless-stopped
 
   etl:
     build: .
     env_file: .env
-    environment:
-      DATABASE_URL: sqlite:////app/data/entreprises.db
+    environment: *app-env
     command: ["python", "-m", "data_pipeline.etl"]
-    volumes:
-      - data:/app/data
+    depends_on:
+      api:
+        condition: service_healthy
     profiles: ["jobs"]
 
 volumes:
-  data:
+  pgdata:

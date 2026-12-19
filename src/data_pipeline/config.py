@@ -14,8 +14,8 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    # Base de données : SQLite en local, PostgreSQL en production
-    # (ex. postgresql+psycopg://user:mdp@host:5432/db).
+    # Base de données : PostgreSQL en production (postgresql+psycopg://user:mdp@host:5432/db),
+    # SQLite possible pour un essai rapide en local.
     database_url: str = "sqlite:///./entreprises.db"
 
     # Clés API acceptées, séparées par des virgules dans le .env (une par client).
@@ -27,6 +27,16 @@ class Settings(BaseSettings):
     http_max_retries: int = 3
 
     log_level: str = "INFO"
+
+    @field_validator("database_url")
+    @classmethod
+    def _normalize_db_url(cls, value: str) -> str:
+        # Les hébergeurs (Render, Heroku, Scaleway...) fournissent souvent postgres:// :
+        # on force le driver psycopg 3 utilisé par le projet.
+        for prefix in ("postgres://", "postgresql://"):
+            if value.startswith(prefix):
+                return "postgresql+psycopg://" + value.removeprefix(prefix)
+        return value
 
     @field_validator("api_keys", mode="before")
     @classmethod

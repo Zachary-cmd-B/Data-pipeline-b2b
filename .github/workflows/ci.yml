@@ -11,6 +11,19 @@ permissions:
 jobs:
   quality:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: app
+          POSTGRES_PASSWORD: app
+          POSTGRES_DB: test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U app -d test"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgresql+psycopg://app:app@localhost:5432/test
     strategy:
       matrix:
         python-version: ["3.11", "3.12"]
@@ -26,8 +39,12 @@ jobs:
         run: |
           ruff check .
           ruff format --check .
-      - name: Tests
+      - name: Migrations sur PostgreSQL
+        run: DATABASE_URL=$TEST_DATABASE_URL python -m data_pipeline.migrate
+      - name: Tests sur PostgreSQL
         run: pytest --cov=data_pipeline --cov-report=term-missing --cov-fail-under=85
+      - name: Tests sur SQLite
+        run: TEST_DATABASE_URL= pytest -q
 
   docker:
     runs-on: ubuntu-latest
