@@ -54,6 +54,12 @@ def test_non_employer_and_missing_finances() -> None:
     assert e.chiffre_affaires is None and e.annee_finances is None
 
 
+def test_zero_revenue_means_not_published() -> None:
+    e = EntrepriseIn.from_source(entreprise(finances={"2024": {"ca": 0, "resultat_net": 0}}))
+    assert e.chiffre_affaires is None
+    assert e.annee_finances == 2024
+
+
 def test_personal_data_is_not_kept() -> None:
     assert "dirigeants" not in EntrepriseIn.from_source(entreprise()).model_dump()
 
