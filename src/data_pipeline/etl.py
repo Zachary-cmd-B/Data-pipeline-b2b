@@ -64,6 +64,7 @@ class PipelineReport:
     extraits: int = 0
     valides: int = 0
     rejetes: int = 0
+    opposees: int = 0  # chargées mais masquées des usages de prospection
     exclus: dict[str, int] = field(default_factory=dict)
     charges: int = 0
 
@@ -115,10 +116,8 @@ def transform(
         exclus[raison] = exclus.get(raison, 0) + 1
 
     for item in items:
-        # Conformité : opposition à la prospection et diffusion restreinte (RGPD).
-        if item.get("opposition_diffusion_commerciale"):
-            exclure("opposition_prospection")
-            continue
+        # Diffusion partielle (INSEE) : les données ne doivent pas être rediffusées.
+        # L'opposition à la prospection, elle, est stockée comme indicateur (voir EntrepriseIn).
         if item.get("statut_diffusion", "O") != "O":
             exclure("diffusion_restreinte")
             continue
@@ -178,6 +177,7 @@ def run_pipeline(
             valides, rejetes, exclus = transform(page, query)
             report.extraits += len(page)
             report.valides += len(valides)
+            report.opposees += sum(e.opposition_prospection for e in valides)
             report.rejetes += rejetes
             for raison, n in exclus.items():
                 report.exclus[raison] = report.exclus.get(raison, 0) + n

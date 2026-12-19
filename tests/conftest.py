@@ -84,6 +84,19 @@ def client(settings: Settings, engine: Engine) -> Iterator[TestClient]:
                     effectif_min=500,
                     categorie="ETI",
                 ),
+                Entreprise(
+                    siren="444444444",
+                    nom="DELTA BATIMENT",
+                    departement="69",
+                    commune="LYON",
+                    code_postal="69003",
+                    code_naf="41.20B",
+                    section_naf="F",
+                    tranche_effectif="21",
+                    effectif_min=50,
+                    categorie="PME",
+                    opposition_prospection=True,
+                ),
             ]
         )
 

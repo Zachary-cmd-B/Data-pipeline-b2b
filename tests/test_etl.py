@@ -58,10 +58,9 @@ def test_personal_data_is_not_kept() -> None:
     assert "dirigeants" not in EntrepriseIn.from_source(entreprise()).model_dump()
 
 
-def test_transform_excludes_non_compliant_and_out_of_zone() -> None:
+def test_transform_excludes_non_diffusible_and_out_of_zone() -> None:
     items = [
         entreprise(),
-        entreprise(siren="100000001", opposition_diffusion_commerciale=True),
         entreprise(siren="100000002", statut_diffusion="P"),
         entreprise(siren="100000003", siege={"departement": "75"}),
         entreprise(siren="pas-un-siren"),
@@ -69,7 +68,24 @@ def test_transform_excludes_non_compliant_and_out_of_zone() -> None:
     valides, rejetes, exclus = transform(items, QUERY_69)
     assert [e.siren for e in valides] == ["552100554"]
     assert rejetes == 1
-    assert exclus == {"opposition_prospection": 1, "diffusion_restreinte": 1, "siege_hors_departement": 1}
+    assert exclus == {"diffusion_restreinte": 1, "siege_hors_departement": 1}
+
+
+def test_opposition_is_kept_as_a_flag() -> None:
+    items = [entreprise(), entreprise(siren="100000001", opposition_diffusion_commerciale=True)]
+    valides, _, exclus = transform(items, QUERY_69)
+    assert [(e.siren, e.opposition_prospection) for e in valides] == [
+        ("552100554", False),
+        ("100000001", True),
+    ]
+    assert exclus == {}
+
+
+def test_opposition_null_means_not_opposed() -> None:
+    assert (
+        EntrepriseIn.from_source(entreprise(opposition_diffusion_commerciale=None)).opposition_prospection
+        is False
+    )
 
 
 # --- Query -----------------------------------------------------------------
@@ -96,11 +112,21 @@ def test_pipeline_paginates_and_loads(settings: Settings, engine: Engine) -> Non
     seen: list[httpx.Request] = []
     client = mock_client(
         ok(page([entreprise()], page=1, total_pages=2)),
-        ok(page([entreprise(siren="400000004", nom_complet="AUTRE SA")], page=2, total_pages=2)),
+        ok(
+            page(
+                [
+                    entreprise(
+                        siren="400000004", nom_complet="AUTRE SA", opposition_diffusion_commerciale=True
+                    )
+                ],
+                page=2,
+                total_pages=2,
+            )
+        ),
         seen=seen,
     )
     report = run_pipeline(QUERY_69, settings, client, engine)
-    assert (report.extraits, report.valides, report.charges) == (2, 2, 2)
+    assert (report.extraits, report.valides, report.opposees, report.charges) == (2, 2, 1, 2)
     assert count(engine) == 2
     assert [r.url.params["page"] for r in seen] == ["1", "2"]
     assert seen[0].url.path == "/search"

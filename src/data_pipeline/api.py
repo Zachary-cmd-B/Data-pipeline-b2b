@@ -49,7 +49,9 @@ class EntrepriseFilters:
     categorie: Annotated[str | None, Query(pattern=r"^(PME|ETI|GE)$")] = None
     q: Annotated[str | None, Query(max_length=100, description="Recherche dans le nom")] = None
 
-    def apply(self, stmt: Select) -> Select:
+    def apply(self, stmt: Select, inclure_opposees: bool = False) -> Select:
+        if not inclure_opposees:
+            stmt = stmt.where(Entreprise.opposition_prospection.is_(False))
         if self.departement:
             stmt = stmt.where(Entreprise.departement == self.departement)
         if self.code_postal:
@@ -107,15 +109,29 @@ def list_entreprises(
     response: Response,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
     offset: Annotated[int, Query(ge=0)] = 0,
+    inclure_opposees: Annotated[
+        bool,
+        Query(
+            description=(
+                "Inclure les entreprises opposées à la prospection commerciale (art. 21.2 RGPD). "
+                "Réservé à l'analyse de marché : interdit pour du démarchage."
+            )
+        ),
+    ] = False,
 ) -> list[Entreprise]:
-    """Recherche paginée. Le nombre total de résultats est renvoyé dans l'en-tête `X-Total-Count`."""
-    base = filters.apply(select(Entreprise))
+    """Recherche paginée. Le nombre total de résultats est renvoyé dans l'en-tête `X-Total-Count`.
+
+    Par défaut, seules les entreprises prospectables sont renvoyées.
+    """
+    base = filters.apply(select(Entreprise), inclure_opposees=inclure_opposees)
     total = db.scalar(select(func.count()).select_from(base.subquery()))
     response.headers["X-Total-Count"] = str(total)
     return list(db.scalars(base.order_by(Entreprise.nom, Entreprise.siren).offset(offset).limit(limit)))
 
 
-CSV_COLUMNS = [c for c in EntrepriseOut.model_fields if c != "latitude" and c != "longitude"] + ["effectif"]
+CSV_COLUMNS = [
+    c for c in EntrepriseOut.model_fields if c not in {"latitude", "longitude", "opposition_prospection"}
+] + ["effectif"]
 
 
 @app.get(
@@ -126,7 +142,10 @@ CSV_COLUMNS = [c for c in EntrepriseOut.model_fields if c != "latitude" and c !=
     responses={200: {"content": {"text/csv": {}}, "description": "Fichier CSV (séparateur ;)"}},
 )
 def export_entreprises(db: DbSession, filters: Filters) -> StreamingResponse:
-    """Export CSV des résultats (10 000 lignes max), ouvrable directement dans Excel."""
+    """Export CSV pour la prospection (10 000 lignes max), ouvrable dans Excel.
+
+    Les entreprises opposées à la prospection commerciale n'y figurent jamais.
+    """
     stmt = filters.apply(select(Entreprise)).order_by(Entreprise.nom, Entreprise.siren).limit(EXPORT_MAX)
     rows = [EntrepriseOut.model_validate(e).model_dump() for e in db.scalars(stmt)]
 

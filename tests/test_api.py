@@ -108,5 +108,27 @@ def test_export_csv(client: TestClient) -> None:
     assert rows[0]["effectif"] == "20 à 49 salariés"
 
 
+def test_opposed_companies_are_hidden_by_default(client: TestClient) -> None:
+    r = client.get("/entreprises", params={"departement": "69"}, headers=AUTH)
+    assert "444444444" not in sirens(r)
+    assert r.headers["X-Total-Count"] == "2"
+
+
+def test_opposed_companies_on_explicit_request(client: TestClient) -> None:
+    r = client.get("/entreprises", params={"departement": "69", "inclure_opposees": True}, headers=AUTH)
+    assert sirens(r) == ["111111111", "222222222", "444444444"]
+    assert r.json()[2]["opposition_prospection"] is True
+
+
+def test_opposed_companies_never_exported(client: TestClient) -> None:
+    r = client.get("/entreprises/export.csv", params={"inclure_opposees": True}, headers=AUTH)
+    assert "444444444" not in r.text
+    assert "opposition_prospection" not in r.text.splitlines()[0]
+
+
+def test_lookup_by_siren_shows_opposition_flag(client: TestClient) -> None:
+    assert client.get("/entreprises/444444444", headers=AUTH).json()["opposition_prospection"] is True
+
+
 def test_export_requires_key(client: TestClient) -> None:
     assert client.get("/entreprises/export.csv").status_code == 401
