@@ -64,3 +64,28 @@ def test_pipeline_fails_on_http_error(settings: Settings, engine: Engine) -> Non
 def test_pipeline_rejects_unexpected_payload(settings: Settings, engine: Engine) -> None:
     with pytest.raises(ValueError, match="liste attendue"):
         run_pipeline(settings, mock_client({"pas": "une liste"}), engine)
+
+
+def test_load_empty_list_is_noop(engine: Engine) -> None:
+    from data_pipeline.etl import load
+
+    assert load([], engine) == 0
+
+
+def test_main_returns_error_code_on_failure(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
+    import data_pipeline.etl as etl
+
+    def boom(_settings: Settings) -> None:
+        raise httpx.ConnectError("source injoignable")
+
+    monkeypatch.setattr(etl, "get_settings", lambda: settings)
+    monkeypatch.setattr(etl, "run_pipeline", boom)
+    assert etl.main() == 1
+
+
+def test_main_returns_zero_on_success(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
+    import data_pipeline.etl as etl
+
+    monkeypatch.setattr(etl, "get_settings", lambda: settings)
+    monkeypatch.setattr(etl, "run_pipeline", lambda _settings: None)
+    assert etl.main() == 0

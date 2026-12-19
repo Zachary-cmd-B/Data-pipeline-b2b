@@ -25,7 +25,8 @@ def get_session_factory(engine: Engine | None = None) -> sessionmaker[Session]:
 
 
 def init_db(engine: Engine | None = None) -> None:
-    """Crée les tables si elles n'existent pas (à remplacer par Alembic à terme)."""
+    """Crée les tables directement depuis les modèles. Réservé aux tests :
+    le schéma réel est géré par les migrations Alembic (`python -m data_pipeline.migrate`)."""
     Base.metadata.create_all(engine or get_engine())
 
 

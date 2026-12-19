@@ -1,3 +1,4 @@
+import os
 from collections.abc import Iterator
 
 import pytest
@@ -8,10 +9,14 @@ from sqlalchemy.pool import StaticPool
 
 from data_pipeline.api import app
 from data_pipeline.config import Settings, get_settings
-from data_pipeline.database import get_db, get_session_factory, init_db
-from data_pipeline.models import Client
+from data_pipeline.database import build_engine, get_db, get_session_factory, init_db
+from data_pipeline.models import Base, Client
 
 TEST_KEY = "cle-de-test"
+
+# Par défaut les tests tournent sur SQLite en mémoire (rapide, sans dépendance).
+# En CI, TEST_DATABASE_URL pointe vers un vrai PostgreSQL.
+TEST_DATABASE_URL = os.getenv("TEST_DATABASE_URL")
 
 
 @pytest.fixture
@@ -26,15 +31,19 @@ def settings() -> Settings:
 
 @pytest.fixture
 def engine() -> Iterator[Engine]:
-
-    eng = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    if TEST_DATABASE_URL:
+        eng = build_engine(Settings(_env_file=None, database_url=TEST_DATABASE_URL).database_url)
+        Base.metadata.drop_all(eng)
+    else:
+        eng = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     init_db(eng)
     yield eng
+    Base.metadata.drop_all(eng)
     eng.dispose()
 
 
 @pytest.fixture
-def client(settings: Settings, engine: Engine, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
+def client(settings: Settings, engine: Engine) -> Iterator[TestClient]:
     with get_session_factory(engine)() as s, s.begin():
         s.add_all(
             [
@@ -43,11 +52,10 @@ def client(settings: Settings, engine: Engine, monkeypatch: pytest.MonkeyPatch) 
             ]
         )
 
-    def _db():
+    def _db() -> Iterator:
         with get_session_factory(engine)() as s:
             yield s
 
-    monkeypatch.setattr("data_pipeline.api.init_db", lambda: None)
     app.dependency_overrides[get_settings] = lambda: settings
     app.dependency_overrides[get_db] = _db
     with TestClient(app) as tc:
