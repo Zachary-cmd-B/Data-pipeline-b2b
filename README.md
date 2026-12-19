@@ -79,6 +79,7 @@ Le fichier `.env` est ignoré par Git : **aucun secret ne doit être commité**.
 |---|---|---|---|
 | GET | `/` | non | Statut et version |
 | GET | `/health` | non | Sonde de vie |
+| GET | `/ready` | non | Vérifie que la base répond (503 sinon) |
 | GET | `/clients?ville=&limit=&offset=` | oui | Liste paginée (`limit` entre 1 et 100) |
 | GET | `/clients/{id}` | oui | Un client, 404 s'il n'existe pas |
 
