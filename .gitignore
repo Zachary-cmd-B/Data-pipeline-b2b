@@ -5,8 +5,10 @@ venv/
 .env.*
 !.env.example
 
-# Données locales
+# Données locales et exports (jamais sur le dépôt public)
 *.db
+*.csv
+*.xlsx
 *.sqlite3
 data/
 

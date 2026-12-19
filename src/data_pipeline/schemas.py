@@ -76,7 +76,8 @@ class EntrepriseIn(BaseModel):
             nature_juridique=item.get("nature_juridique"),
             date_creation=item.get("date_creation"),
             nombre_etablissements_ouverts=item.get("nombre_etablissements_ouverts"),
-            chiffre_affaires=derniere.get("ca"),
+            # Un CA à 0 signifie en pratique « non publié » : on le stocke comme inconnu.
+            chiffre_affaires=derniere.get("ca") or None,
             resultat_net=derniere.get("resultat_net"),
             annee_finances=int(annee) if annee else None,
             opposition_prospection=bool(item.get("opposition_diffusion_commerciale")),
