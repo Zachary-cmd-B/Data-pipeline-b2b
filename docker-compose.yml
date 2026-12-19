@@ -1,5 +1,5 @@
 # Lancer la stack (Postgres + API) : docker compose up --build -d
-# Lancer l'ETL                    : docker compose run --rm etl
+# Lancer l'ETL                    : docker compose run --rm etl --departement 69 --section F
 # Les identifiants viennent du fichier .env (POSTGRES_PASSWORD, API_KEYS).
 x-app-env: &app-env
   DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-app}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD manquant dans .env}@db:5432/${POSTGRES_DB:-entreprises}
@@ -37,7 +37,8 @@ services:
     build: .
     env_file: .env
     environment: *app-env
-    command: ["python", "-m", "data_pipeline.etl"]
+    entrypoint: ["python", "-m", "data_pipeline.etl"]
+    command: ["--help"] # ex. docker compose run --rm etl --departement 69 --section F
     depends_on:
       api:
         condition: service_healthy

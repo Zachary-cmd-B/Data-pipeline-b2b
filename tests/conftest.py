@@ -10,7 +10,7 @@ from sqlalchemy.pool import StaticPool
 from data_pipeline.api import app
 from data_pipeline.config import Settings, get_settings
 from data_pipeline.database import build_engine, get_db, get_session_factory, init_db
-from data_pipeline.models import Base, Client
+from data_pipeline.models import Base, Entreprise
 
 TEST_KEY = "cle-de-test"
 
@@ -25,7 +25,8 @@ def settings() -> Settings:
         _env_file=None,
         database_url="sqlite://",
         api_keys=[SecretStr(TEST_KEY)],
-        source_url="https://source.test/users",
+        sirene_api_url="https://source.test",
+        request_interval_seconds=0,
     )
 
 
@@ -47,8 +48,42 @@ def client(settings: Settings, engine: Engine) -> Iterator[TestClient]:
     with get_session_factory(engine)() as s, s.begin():
         s.add_all(
             [
-                Client(id=1, nom="Leanne", email="l@ex.com", ville="Gwenborough", entreprise="Romaguera"),
-                Client(id=2, nom="Ervin", email="e@ex.com", ville="Wisokyburgh", entreprise="Deckow"),
+                Entreprise(
+                    siren="111111111",
+                    nom="ALPHA BTP",
+                    departement="69",
+                    commune="LYON",
+                    code_postal="69002",
+                    code_naf="41.20A",
+                    section_naf="F",
+                    tranche_effectif="12",
+                    effectif_min=20,
+                    categorie="PME",
+                ),
+                Entreprise(
+                    siren="222222222",
+                    nom="BETA TRANSPORTS",
+                    departement="69",
+                    commune="VILLEURBANNE",
+                    code_postal="69100",
+                    code_naf="49.41A",
+                    section_naf="H",
+                    tranche_effectif="03",
+                    effectif_min=6,
+                    categorie="PME",
+                ),
+                Entreprise(
+                    siren="333333333",
+                    nom="GAMMA ÉNERGIE",
+                    departement="13",
+                    commune="MARSEILLE",
+                    code_postal="13001",
+                    code_naf="35.11Z",
+                    section_naf="D",
+                    tranche_effectif="41",
+                    effectif_min=500,
+                    categorie="ETI",
+                ),
             ]
         )
 

@@ -21,10 +21,12 @@ class Settings(BaseSettings):
     # Clés API acceptées, séparées par des virgules dans le .env (une par client).
     api_keys: Annotated[list[SecretStr], NoDecode] = Field(default_factory=list)
 
-    # Source de données de l'ETL.
-    source_url: str = "https://jsonplaceholder.typicode.com/users"
-    http_timeout_seconds: float = 10.0
-    http_max_retries: int = 3
+    # Source de l'ETL : API publique Recherche d'entreprises (data.gouv, sans clé).
+    sirene_api_url: str = "https://recherche-entreprises.api.gouv.fr"
+    http_timeout_seconds: float = 15.0
+    http_max_retries: int = 4
+    # L'API publique tolère ~7 requêtes/seconde : on reste en dessous.
+    request_interval_seconds: float = 0.2
 
     log_level: str = "INFO"
 
