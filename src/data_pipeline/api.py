@@ -6,7 +6,8 @@ Lancement : `uvicorn data_pipeline.api:app --reload`
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException, Query, status
-from sqlalchemy import select
+from sqlalchemy import select, text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from data_pipeline import __version__
@@ -33,6 +34,18 @@ def root() -> Status:
 def health() -> dict[str, str]:
     """Sonde de vie pour Docker / l'hébergeur."""
     return {"status": "ok"}
+
+
+@app.get("/ready", tags=["statut"], responses={503: {"description": "Base de données injoignable"}})
+def ready(db: DbSession) -> dict[str, str]:
+    """Sonde de disponibilité : vérifie que la base répond avant de recevoir du trafic."""
+    try:
+        db.execute(text("SELECT 1"))
+    except SQLAlchemyError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Base indisponible"
+        ) from exc
+    return {"status": "ready"}
 
 
 @app.get(

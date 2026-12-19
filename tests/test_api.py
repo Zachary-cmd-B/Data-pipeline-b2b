@@ -51,3 +51,21 @@ def test_get_client(client: TestClient) -> None:
 
 def test_get_client_not_found(client: TestClient) -> None:
     assert client.get("/clients/999", headers=AUTH).status_code == 404
+
+
+def test_ready_when_database_is_up(client: TestClient) -> None:
+    assert client.get("/ready").json() == {"status": "ready"}
+
+
+def test_ready_returns_503_when_database_is_down(client: TestClient) -> None:
+    from sqlalchemy.exc import OperationalError
+
+    from data_pipeline.api import app
+    from data_pipeline.database import get_db
+
+    class BrokenSession:
+        def execute(self, *_args: object) -> None:
+            raise OperationalError("SELECT 1", {}, Exception("connexion refusée"))
+
+    app.dependency_overrides[get_db] = lambda: BrokenSession()
+    assert client.get("/ready").status_code == 503
