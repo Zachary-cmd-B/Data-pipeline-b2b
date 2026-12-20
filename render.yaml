@@ -1,0 +1,34 @@
+# Déploiement sur Render (https://render.com) : Dashboard > New > Blueprint > ce dépôt.
+# Render crée la base PostgreSQL et l'API, puis redéploie à chaque merge sur main.
+# Plans "free" pour démarrer : l'API se met en veille après 15 min sans trafic et la
+# base gratuite est temporaire. Pour un client : plan 0.5c-512mb (API) et 0.1c-256mb (base).
+
+databases:
+  - name: data-pipeline-db
+    plan: free
+    region: frankfurt
+    postgresMajorVersion: "17"
+    databaseName: entreprises
+    user: app
+
+services:
+  - type: web
+    name: data-pipeline-api
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    plan: free
+    region: frankfurt
+    healthCheckPath: /ready
+    autoDeployTrigger: checksPass # ne déploie que si la CI est verte
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: data-pipeline-db
+          property: connectionString
+      - key: API_KEYS
+        sync: false # saisie dans le Dashboard à la création, jamais dans le dépôt
+      - key: WEB_CONCURRENCY
+        value: "1" # 512 Mo de RAM sur le plan gratuit
+      - key: LOG_LEVEL
+        value: INFO
