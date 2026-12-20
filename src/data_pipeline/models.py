@@ -2,7 +2,7 @@
 
 from datetime import date, datetime
 
-from sqlalchemy import BigInteger, Boolean, Date, DateTime, Float, Integer, String, false, func
+from sqlalchemy import BigInteger, Boolean, Date, DateTime, Float, Integer, String, false, func, true
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -47,3 +47,18 @@ class Entreprise(Base):
     mis_a_jour_le: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
+
+
+class ApiClient(Base):
+    """Un client de l'API. Seule l'empreinte SHA-256 de sa clé est stockée, jamais la clé."""
+
+    __tablename__ = "api_clients"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    nom: Mapped[str] = mapped_column(String(255))
+    prefixe_cle: Mapped[str] = mapped_column(String(16), unique=True, index=True)
+    empreinte_cle: Mapped[str] = mapped_column(String(64))
+    actif: Mapped[bool] = mapped_column(Boolean, server_default=true())
+    cree_le: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    revoque_le: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    dernier_appel: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

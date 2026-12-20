@@ -26,6 +26,7 @@ src/data_pipeline/
   migrate.py    # Applique les migrations Alembic
   migrations/   # Historique versionné du schéma SQL
   security.py   # Vérification de la clé API
+  clients.py    # Création / révocation des clés client
   api.py        # Application FastAPI
 tests/          # Tests unitaires et d'intégration (sans réseau)
 examples/       # Démonstrations Pydantic
@@ -72,7 +73,7 @@ Invoke-WebRequest "http://127.0.0.1:8000/entreprises/export.csv?section=F" -Head
 
 | Variable | Rôle | Défaut |
 |---|---|---|
-| `API_KEYS` | Clés acceptées, séparées par des virgules (une par client) | aucune (tout est refusé) |
+| `API_KEYS` | Clés d'administration, séparées par des virgules (les clients sont en base) | aucune |
 | `DATABASE_URL` | URL de la base (`postgres://` est accepté et converti pour psycopg) | `sqlite:///./entreprises.db` |
 | `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` | Identifiants du Postgres lancé par Docker Compose | `app` / à définir / `entreprises` |
 | `SIRENE_API_URL` | Source de l'ETL | API Recherche d'entreprises |
@@ -81,6 +82,19 @@ Invoke-WebRequest "http://127.0.0.1:8000/entreprises/export.csv?section=F" -Head
 | `LOG_LEVEL` | Niveau de logs | `INFO` |
 
 Le fichier `.env` est ignoré par Git : **aucun secret ne doit être commité**.
+
+## Clients et clés API
+
+Chaque client a sa propre clé. Seule son empreinte SHA-256 est stockée en base : une fuite de la base ne révèle aucune clé.
+
+```powershell
+python -m data_pipeline.clients creer "ACME Prospection"   # affiche la clé UNE seule fois
+python -m data_pipeline.clients lister                     # préfixe, état, dernier appel
+python -m data_pipeline.clients revoquer dpb_Ab12Cd34      # effet immédiat, sans redémarrage
+```
+
+Les clés de la variable `API_KEYS` restent valables : ce sont tes clés d'administration.
+Pour gérer les clients de l'API en ligne, lancer ces commandes en local avec `DATABASE_URL` pointant vers la base distante.
 
 ## Import (ETL)
 
@@ -181,7 +195,7 @@ Pour un client payant : `0.5c-512mb` pour l'API et `0.1c-256mb` pour la base, à
 
 ## Feuille de route
 
-- Clés API stockées hachées en base, avec quotas et facturation par client
+- Quotas, limites de débit et journal des appels par client
 - Enrichissement : établissements secondaires, conventions collectives, labels (RGE, Qualiopi)
 - Logs structurés JSON et métriques
 - Planification de l'ETL (cron / GitHub Actions / Airflow)
